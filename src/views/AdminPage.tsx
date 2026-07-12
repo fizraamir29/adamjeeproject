@@ -591,9 +591,11 @@ export default function AdminPage() {
   });
 
   const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [isCheckingAuth, setIsCheckingAuth] = useState(true);
   const [authEmail, setAuthEmail] = useState('');
   const [authPassword, setAuthPassword] = useState('');
   const [loginError, setLoginError] = useState('');
+  const [loginLoading, setLoginLoading] = useState(false);
 
   const [activeTab, setActiveTab] = useState('home');
   const [expandedMenus, setExpandedMenus] = useState<Record<string, boolean>>({
@@ -626,9 +628,13 @@ export default function AdminPage() {
     setAiGenerating(true);
     setAiGeneratedText('');
     try {
+      const token = localStorage.getItem('token');
       const response = await fetch('/api/admin/ai-generate', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`
+        },
         body: JSON.stringify({ prompt: aiPrompt }),
       });
       const data = await response.json();
@@ -817,6 +823,29 @@ export default function AdminPage() {
   const { paged: pagedUsers, page: usersPage, setPage: setUsersPage, totalPages: usersTotalPages } = usePagination(users, 10);
   const { paged: pagedInvoices, page: invoicesPage, setPage: setInvoicesPage, totalPages: invoicesTotalPages } = usePagination(invoices, 10);
 
+  // ─── Restore admin session from localStorage on mount ───────────────────
+  useEffect(() => {
+    const token = localStorage.getItem('token');
+    const userStr = localStorage.getItem('user');
+    if (token && userStr) {
+      try {
+        const user = JSON.parse(userStr);
+        if (user?.role === 'admin') {
+          setIsAuthenticated(true);
+          setIsCheckingAuth(false);
+          loadData(token);
+        } else {
+          setIsCheckingAuth(false);
+        }
+      } catch {
+        setIsCheckingAuth(false);
+      }
+    } else {
+      setIsCheckingAuth(false);
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   useEffect(() => {
     try {
       const log = JSON.parse(localStorage.getItem('inv_log') || '[]');
@@ -831,6 +860,18 @@ export default function AdminPage() {
       }
     } catch {}
   }, []);
+
+  // ─── Real-time order polling: refresh every 30s when on dashboard ────────
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    const token = localStorage.getItem('token');
+    if (!token) return;
+    const interval = setInterval(() => {
+      loadData(token);
+    }, 30000);
+    return () => clearInterval(interval);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAuthenticated]);
 
   const loadData = async (token: string) => {
     try {
@@ -906,6 +947,7 @@ export default function AdminPage() {
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError('');
+    setLoginLoading(true);
     try {
       const res = await fetch('/api/auth/login', {
         method: 'POST',
@@ -922,6 +964,7 @@ export default function AdminPage() {
         setLoginError(data.message || 'Access denied. Admins only.');
       }
     } catch { setLoginError('An error occurred during login.'); }
+    finally { setLoginLoading(false); }
   };
 
   const handleLogout = () => {
@@ -1205,6 +1248,17 @@ export default function AdminPage() {
 
   const activeStoreSettings = showPrintInvoice?._storeSettings || storeSettings;
 
+  if (isCheckingAuth) {
+    return (
+      <div className="min-h-screen bg-[#f6f6f7] flex items-center justify-center">
+        <div className="flex flex-col items-center gap-4">
+          <div className="w-10 h-10 border-4 border-[#164475] border-t-transparent rounded-full animate-spin" />
+          <p className="text-sm text-[#5c5c5c] font-semibold">Loading admin panel…</p>
+        </div>
+      </div>
+    );
+  }
+
   if (!isAuthenticated) {
     return (
       <div className="min-h-screen bg-[#f6f6f7] flex items-center justify-center p-4">
@@ -1221,16 +1275,23 @@ export default function AdminPage() {
             <div>
               <label className="block text-xs font-bold text-[#1a1a1a] mb-1.5">Email address</label>
               <input type="email" value={authEmail} onChange={e => setAuthEmail(e.target.value)} required
-                className="w-full px-3 py-2 bg-white border border-[#cbd5e1] rounded text-sm focus:outline-none focus:border-[#164475]"
+                disabled={loginLoading}
+                className="w-full px-3 py-2 bg-white border border-[#cbd5e1] rounded text-sm focus:outline-none focus:border-[#164475] disabled:opacity-60"
                 placeholder="admin@admin.gmail.com" />
             </div>
             <div>
               <label className="block text-xs font-bold text-[#1a1a1a] mb-1.5">Password</label>
               <input type="password" value={authPassword} onChange={e => setAuthPassword(e.target.value)} required
-                className="w-full px-3 py-2 bg-white border border-[#cbd5e1] rounded text-sm focus:outline-none focus:border-[#164475]"
+                disabled={loginLoading}
+                className="w-full px-3 py-2 bg-white border border-[#cbd5e1] rounded text-sm focus:outline-none focus:border-[#164475] disabled:opacity-60"
                 placeholder="••••••••" />
             </div>
-            <button type="submit" className="w-full py-2 bg-[#164475] text-white rounded text-sm font-semibold hover:bg-[#10355c] transition-colors mt-6">Log in</button>
+            <button type="submit" disabled={loginLoading}
+              className="w-full py-2 bg-[#164475] text-white rounded text-sm font-semibold hover:bg-[#10355c] transition-colors mt-6 disabled:opacity-70 flex items-center justify-center gap-2">
+              {loginLoading ? (
+                <><span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin inline-block" />Logging in…</>
+              ) : 'Log in'}
+            </button>
           </form>
         </div>
       </div>
@@ -2146,6 +2207,55 @@ export default function AdminPage() {
                           <input type="text" value={blogCategory} onChange={e => setBlogCategory(e.target.value)}
                             className="w-full px-3 py-1.5 border rounded text-xs focus:outline-none focus:border-[#164475]" />
                         </div>
+                      </div>
+                      <div className="space-y-2">
+                        <label className="block text-xs font-bold mb-1">Cover Image</label>
+                        <div className="flex gap-2">
+                          <input type="url" value={blogImage} onChange={e => setBlogImage(e.target.value)}
+                            className="flex-1 px-3 py-1.5 border rounded text-xs focus:outline-none focus:border-[#164475]" placeholder="https://example.com/image.jpg or select file" />
+                          <label className="px-3 py-1.5 bg-[#164475] hover:bg-[#10355c] text-white rounded text-xs font-bold cursor-pointer transition-colors flex items-center gap-1 select-none">
+                            <Upload className="w-3.5 h-3.5" />
+                            <span>Upload File</span>
+                            <input type="file" accept="image/*" className="hidden"
+                              onChange={async (e) => {
+                                const file = e.target.files?.[0];
+                                if (!file) return;
+                                
+                                // Show immediate local base64 preview while uploading (or as fallback)
+                                const reader = new FileReader();
+                                reader.onloadend = () => {
+                                  setBlogImage(reader.result as string);
+                                };
+                                reader.readAsDataURL(file);
+
+                                // Upload to server upload endpoint
+                                const formData = new FormData();
+                                formData.append('image', file);
+                                try {
+                                  const res = await fetch('/api/upload', {
+                                    method: 'POST',
+                                    body: formData,
+                                  });
+                                  const data = await res.json();
+                                  if (data.success && data.image) {
+                                    setBlogImage(data.image); // Set to server url
+                                  }
+                                } catch (err) {
+                                  console.error('Server upload failed, using base64 fallback:', err);
+                                }
+                              }}
+                            />
+                          </label>
+                        </div>
+                        {blogImage && (
+                          <div className="relative group mt-2 h-24 w-full rounded border border-[#cbd5e1] overflow-hidden bg-gray-50 flex items-center justify-center">
+                            <img src={blogImage} alt="Preview" className="max-h-full max-w-full object-contain" />
+                            <button type="button" onClick={() => setBlogImage('')}
+                              className="absolute top-2 right-2 p-1 bg-red-500 text-white rounded-full hover:bg-red-600 transition-colors shadow-md border-none cursor-pointer">
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        )}
                       </div>
                       <div>
                         <label className="block text-xs font-bold mb-1">Excerpt</label>
